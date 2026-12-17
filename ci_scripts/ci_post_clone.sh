@@ -14,16 +14,23 @@ esac
 case "$CI_BUILD_NUMBER" in
   *[!0-9]*|'') echo "Invalid build number"; exit 1 ;;
 esac
-# The product identifier can still be unresolved at post-clone, before
-# ConfigOverride.xcconfig exists. Pin the verified Dev team and workflow first.
-[ "$CI_TEAM_ID" = "JZ282977XP" ] || { echo "Unexpected Apple team: $CI_TEAM_ID"; exit 1; }
+# Xcode Cloud reported a team UUID on build 2, not the 10-character
+# signing team ID. Map only the observed UUID or the verified signing ID.
+signing_team="JZ282977XP"
+echo "Cloud team: $CI_TEAM_ID"
+echo "Cloud workflow: ${CI_WORKFLOW:-<unset>}"
+echo "Cloud branch: ${CI_BRANCH:-<unset>}"
+echo "Cloud product identifier: ${CI_BUNDLE_ID:-<unset>}"
+case "$CI_TEAM_ID" in
+  JZ282977XP|f8e88c4a-be60-46ae-b4dd-646f4649f454) ;;
+  *) echo "Unexpected Apple team: $CI_TEAM_ID"; exit 1 ;;
+esac
 [ "${CI_WORKFLOW:-}" = "Trio Dev - Backup" ] || { echo "Unexpected workflow: ${CI_WORKFLOW:-<unset>}"; exit 1; }
 case "${CI_BRANCH:-}" in
-  ''|xcode-cloud-dev) ;;
+  ''|xcode-cloud-dev|refs/heads/xcode-cloud-dev) ;;
   *) echo "Unexpected branch: $CI_BRANCH"; exit 1 ;;
 esac
 expected_id="org.nightscout.JZ282977XP.trio"
-echo "Post-clone product identifier: ${CI_BUNDLE_ID:-<unset>}"
 case "${CI_BUNDLE_ID:-}" in
   "$expected_id") ;;
   ''|org.nightscout.trio|org.nightscout..trio|'org.nightscout.$(DEVELOPMENT_TEAM).trio'|'org.nightscout.${DEVELOPMENT_TEAM}.trio'|'org.nightscout.##TEAM_ID##.trio')
@@ -33,12 +40,12 @@ case "${CI_BUNDLE_ID:-}" in
 esac
 
 cd "$CI_PRIMARY_REPOSITORY_PATH"
-test -d Trio.xcworkspace
-test -f Config.xcconfig
-test -f Trio.xcworkspace/xcshareddata/swiftpm/Package.resolved
+test -d Trio.xcworkspace || { echo "Missing Trio.xcworkspace"; exit 1; }
+test -f Config.xcconfig || { echo "Missing Config.xcconfig"; exit 1; }
+test -f Trio.xcworkspace/xcshareddata/swiftpm/Package.resolved || { echo "Missing workspace Package.resolved"; exit 1; }
 
 # Preserve upstream config: this file is ignored by Git.
-printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\nBUNDLE_IDENTIFIER = %s\n' "$CI_TEAM_ID" "$CI_BUILD_NUMBER" "$expected_id" > ConfigOverride.xcconfig
+printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\nBUNDLE_IDENTIFIER = %s\n' "$signing_team" "$CI_BUILD_NUMBER" "$expected_id" > ConfigOverride.xcconfig
 echo "Prepared ConfigOverride.xcconfig for $expected_id (build $CI_BUILD_NUMBER)"
 
 # Apple normally clones public submodules automatically. Fail clearly if absent.
