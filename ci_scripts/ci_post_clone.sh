@@ -81,7 +81,39 @@ for name in ("ASN1", "BigInt"):
         print(f"Restoring existing project-level reference: {name}")
 if additions:
     text = text[:block.end(2)] + "".join(additions) + text[block.end(2):]
-    path.write_text(text)
+
+# App Store validation requires the embedded Watch app to share the iOS
+# marketing version. Keep all three embedded delivery targets in sync
+# with the upstream APP_VERSION and the Xcode Cloud build counter.
+suffixes = (".watchkitapp", ".watchkitapp.TrioWatchComplication", ".LiveActivity")
+counts = dict.fromkeys(suffixes, 0)
+settings_pattern = re.compile(r"(?m)^\t\t\tbuildSettings = \{\n[\s\S]*?^\t\t\t\};")
+
+def align_versions(match):
+    settings = match.group(0)
+    for suffix in suffixes:
+        bundle = 'PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_IDENTIFIER)' + suffix + '";'
+        if bundle not in settings:
+            continue
+        counts[suffix] += 1
+        for key, value in (("MARKETING_VERSION", '"$(APP_VERSION)"'),
+                           ("CURRENT_PROJECT_VERSION", '"$(APP_BUILD_NUMBER)"')):
+            settings, count = re.subn(
+                r"(?m)^(\s*" + key + r" = )[^;\n]+;",
+                lambda m: m.group(1) + value + ";",
+                settings,
+            )
+            if count != 1:
+                raise SystemExit(f"Unexpected {key} configuration for {suffix}; review upstream project")
+        return settings
+    return settings
+
+updated = settings_pattern.sub(align_versions, text)
+if any(count != 2 for count in counts.values()):
+    raise SystemExit(f"Unexpected embedded target configuration counts: {counts}")
+for suffix, count in counts.items():
+    print(f"Aligned marketing version and build number for {suffix} ({count} configurations)")
+path.write_text(updated)
 print("Project preparation complete; Apple-managed signing remains enabled.")
 PY
 
