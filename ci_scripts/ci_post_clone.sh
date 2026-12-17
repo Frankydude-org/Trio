@@ -14,8 +14,23 @@ esac
 case "$CI_BUILD_NUMBER" in
   *[!0-9]*|'') echo "Invalid build number"; exit 1 ;;
 esac
-expected_id="org.nightscout.${CI_TEAM_ID}.trio"
-[ "${CI_BUNDLE_ID:-}" = "$expected_id" ] || { echo "Refusing to build an unexpected app identifier."; exit 1; }
+# The product identifier can still be unresolved at post-clone, before
+# ConfigOverride.xcconfig exists. Pin the verified Dev team and workflow first.
+[ "$CI_TEAM_ID" = "JZ282977XP" ] || { echo "Unexpected Apple team: $CI_TEAM_ID"; exit 1; }
+[ "${CI_WORKFLOW:-}" = "Trio Dev - Backup" ] || { echo "Unexpected workflow: ${CI_WORKFLOW:-<unset>}"; exit 1; }
+case "${CI_BRANCH:-}" in
+  ''|xcode-cloud-dev) ;;
+  *) echo "Unexpected branch: $CI_BRANCH"; exit 1 ;;
+esac
+expected_id="org.nightscout.JZ282977XP.trio"
+echo "Post-clone product identifier: ${CI_BUNDLE_ID:-<unset>}"
+case "${CI_BUNDLE_ID:-}" in
+  "$expected_id") ;;
+  ''|org.nightscout.trio|org.nightscout..trio|'org.nightscout.$(DEVELOPMENT_TEAM).trio'|'org.nightscout.${DEVELOPMENT_TEAM}.trio'|'org.nightscout.##TEAM_ID##.trio')
+    echo "Product identifier not yet resolved; setting the verified Dev identifier locally."
+    ;;
+  *) echo "Refusing unexpected product identifier: $CI_BUNDLE_ID (expected $expected_id)"; exit 1 ;;
+esac
 
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 test -d Trio.xcworkspace
@@ -23,7 +38,8 @@ test -f Config.xcconfig
 test -f Trio.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
 # Preserve upstream config: this file is ignored by Git.
-printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\n' "$CI_TEAM_ID" "$CI_BUILD_NUMBER" > ConfigOverride.xcconfig
+printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\nBUNDLE_IDENTIFIER = %s\n' "$CI_TEAM_ID" "$CI_BUILD_NUMBER" "$expected_id" > ConfigOverride.xcconfig
+echo "Prepared ConfigOverride.xcconfig for $expected_id (build $CI_BUILD_NUMBER)"
 
 # Apple normally clones public submodules automatically. Fail clearly if absent.
 for project in LoopKit/LoopKit.xcodeproj G6SensorKit/G6SensorKit.xcodeproj G7SensorKit/G7SensorKit.xcodeproj; do
