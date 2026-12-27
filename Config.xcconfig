@@ -4,12 +4,12 @@ APP_ICON = trioBlack
 APP_URL_SCHEME = Trio
 
 // DEVELOPER_TEAM will be set to your Apple Developer ID - typically using ConfigOverride.xcconfig
-DEVELOPER_TEAM = ##TEAM_ID##
+DEVELOPER_TEAM = JZ282977XP
 
 // Typically this is not modified unless you want to create a separate (unique) app using your ID
 // It must include $(DEVELOPMENT_TEAM)
 // For example: myOwnApp.$(DEVELOPMENT_TEAM).trio
-BUNDLE_IDENTIFIER = org.nightscout.$(DEVELOPMENT_TEAM).trio.main
+BUNDLE_IDENTIFIER = org.nightscout.JZ282977XP.trio.main
 
 // Danger zone - do not modify these unless you know what you are doing
 
