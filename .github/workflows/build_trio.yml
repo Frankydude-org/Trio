@@ -1,15 +1,8 @@
 name: 4. Build Trio
 run-name: Build Trio (${{ github.ref_name }})
 on:
-  # No schedule: GitHub disables scheduled build workflows in forks. Start by hand.
-  # workflow_call and run_type "weekly" are kept for a future scheduled caller.
+  # Xcode Cloud is primary. GitHub Actions is an explicitly requested fallback only.
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      run_type:
-        description: "manual (always build) or weekly (build only if there are updates or a monthly build is due)"
-        type: string
-        default: manual
 
 env:
   GH_PAT: ${{ secrets.GH_PAT }}
