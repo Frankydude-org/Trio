@@ -5,13 +5,23 @@
 # every script the team ID as CI_TEAM_ID, so nothing has to be set by hand. The ID goes into ConfigOverride.xcconfig,
 # which Config.xcconfig includes and git ignores; nothing with the team ID is committed.
 set -e
+
+# Local guard: preserve explicit authorization and verified Apple identity.
+[ "${CI_XCODE_CLOUD:-}" = "TRUE" ] || exit 1
+case "${CI_START_CONDITION:-}" in manual|manual_rebuild) ;; *) echo "Manual builds only"; exit 1 ;; esac
+[ "${CI_WORKFLOW:-}" = "Trio Dev - Backup" ] || exit 1
+case "${CI_BRANCH:-}" in xcode-cloud-dev|refs/heads/xcode-cloud-dev) ;; *) echo "Unexpected branch"; exit 1 ;; esac
+case "${CI_TEAM_ID:-}" in JZ282977XP|f8e88c4a-be60-46ae-b4dd-646f4649f454) ;; *) echo "Unexpected team"; exit 1 ;; esac
+case "${CI_BUILD_NUMBER:-}" in *[!0-9]*|'') echo "Invalid build number"; exit 1 ;; esac
+expected_id=org.nightscout.JZ282977XP.trio
+case "${CI_BUNDLE_ID:-}" in "$expected_id"|''|org.nightscout.trio|org.nightscout..trio|'org.nightscout.$(DEVELOPMENT_TEAM).trio'|'org.nightscout.${DEVELOPMENT_TEAM}.trio'|'org.nightscout.##TEAM_ID##.trio') ;; *) echo "Unexpected bundle identifier"; exit 1 ;; esac
 cd "$CI_PRIMARY_REPOSITORY_PATH"
 
 if [ -z "$CI_TEAM_ID" ]; then
     echo "error: no team ID: Xcode Cloud gave no CI_TEAM_ID"
     exit 1
 fi
-echo "DEVELOPER_TEAM = $CI_TEAM_ID" > ConfigOverride.xcconfig
+printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\nBUNDLE_IDENTIFIER = %s\n' JZ282977XP "$CI_BUILD_NUMBER" "$expected_id" > ConfigOverride.xcconfig
 echo "Xcode Cloud: ConfigOverride.xcconfig written with the team ID"
 
 # Optional, as the GitHub build's repository variable of the same name: the workflow's environment variable
@@ -26,7 +36,7 @@ fi
 # so a detached checkout would show "detached": the dev warning on main, no match for update notes naming a branch, no
 # branch in logs and reports. Put the branch back.
 if [ -n "$CI_BRANCH" ]; then
-    git checkout -B "$CI_BRANCH"
+    git checkout -B "${CI_BRANCH#refs/heads/}"
     echo "Xcode Cloud: on branch $CI_BRANCH"
 fi
 
