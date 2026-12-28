@@ -1,119 +1,56 @@
 #!/bin/sh
-# Xcode Cloud only: prepare an ephemeral checkout. Keep dev and main untouched.
+# Xcode Cloud runs this right after it clones the repository (ci_scripts/ci_post_clone.sh).
+#
+# The GitHub build hands the team ID to Fastlane as the TEAMID secret. Xcode Cloud doesn't use Fastlane: it gives
+# every script the team ID as CI_TEAM_ID, so nothing has to be set by hand. The ID goes into ConfigOverride.xcconfig,
+# which Config.xcconfig includes and git ignores; nothing with the team ID is committed.
 set -eu
 
-[ "${CI_XCODE_CLOUD:-}" = "TRUE" ] || { echo "Xcode Cloud only"; exit 1; }
-case "${CI_START_CONDITION:-}" in
-  manual|manual_rebuild) ;;
-  *) echo "Only manual Xcode Cloud runs are allowed."; exit 1 ;;
-esac
+# Local guard: preserve explicit authorization and verified Apple identity.
+[ "${CI_XCODE_CLOUD:-}" = "TRUE" ] || exit 1
+case "${CI_START_CONDITION:-}" in manual|manual_rebuild) ;; *) echo "Manual builds only"; exit 1 ;; esac
+[ "${CI_WORKFLOW:-}" = "Trio Dev - Backup" ] || exit 1
+case "${CI_BRANCH:-}" in ''|xcode-cloud-dev|refs/heads/xcode-cloud-dev) ;; *) echo "Unexpected branch"; exit 1 ;; esac
+case "${CI_TEAM_ID:-}" in JZ282977XP|f8e88c4a-be60-46ae-b4dd-646f4649f454) ;; *) echo "Unexpected team"; exit 1 ;; esac
+case "${CI_BUILD_NUMBER:-}" in *[!0-9]*|'') echo "Invalid build number"; exit 1 ;; esac
+expected_id=org.nightscout.JZ282977XP.trio
+case "${CI_BUNDLE_ID:-}" in "$expected_id"|''|org.nightscout.trio|org.nightscout..trio|'org.nightscout.$(DEVELOPMENT_TEAM).trio'|'org.nightscout.${DEVELOPMENT_TEAM}.trio'|'org.nightscout.##TEAM_ID##.trio') ;; *) echo "Unexpected bundle identifier"; exit 1 ;; esac
+cd "${CI_PRIMARY_REPOSITORY_PATH:?Missing repository path}"
+test -d Trio.xcworkspace
+test -f Config.xcconfig
+test -f Trio.xcworkspace/xcshareddata/swiftpm/Package.resolved
 
-: "${CI_PRIMARY_REPOSITORY_PATH:?Missing repository path}"
-: "${CI_TEAM_ID:?Missing Apple team ID}"
-: "${CI_BUILD_NUMBER:?Missing build number}"
-case "$CI_BUILD_NUMBER" in
-  *[!0-9]*|'') echo "Invalid build number"; exit 1 ;;
-esac
-# Xcode Cloud reported a team UUID on build 2, not the 10-character
-# signing team ID. Map only the observed UUID or the verified signing ID.
-signing_team="JZ282977XP"
-echo "Cloud team: $CI_TEAM_ID"
-echo "Cloud workflow: ${CI_WORKFLOW:-<unset>}"
-echo "Cloud branch: ${CI_BRANCH:-<unset>}"
-echo "Cloud product identifier: ${CI_BUNDLE_ID:-<unset>}"
-case "$CI_TEAM_ID" in
-  JZ282977XP|f8e88c4a-be60-46ae-b4dd-646f4649f454) ;;
-  *) echo "Unexpected Apple team: $CI_TEAM_ID"; exit 1 ;;
-esac
-[ "${CI_WORKFLOW:-}" = "Trio Dev - Backup" ] || { echo "Unexpected workflow: ${CI_WORKFLOW:-<unset>}"; exit 1; }
-case "${CI_BRANCH:-}" in
-  ''|xcode-cloud-dev|refs/heads/xcode-cloud-dev) ;;
-  *) echo "Unexpected branch: $CI_BRANCH"; exit 1 ;;
-esac
-expected_id="org.nightscout.JZ282977XP.trio"
-case "${CI_BUNDLE_ID:-}" in
-  "$expected_id") ;;
-  ''|org.nightscout.trio|org.nightscout..trio|'org.nightscout.$(DEVELOPMENT_TEAM).trio'|'org.nightscout.${DEVELOPMENT_TEAM}.trio'|'org.nightscout.##TEAM_ID##.trio')
-    echo "Product identifier not yet resolved; setting the verified Dev identifier locally."
-    ;;
-  *) echo "Refusing unexpected product identifier: $CI_BUNDLE_ID (expected $expected_id)"; exit 1 ;;
-esac
+if [ -z "$CI_TEAM_ID" ]; then
+    echo "error: no team ID: Xcode Cloud gave no CI_TEAM_ID"
+    exit 1
+fi
+printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\nBUNDLE_IDENTIFIER = %s\n' JZ282977XP "$CI_BUILD_NUMBER" "$expected_id" > ConfigOverride.xcconfig
+echo "Xcode Cloud: ConfigOverride.xcconfig written with the team ID"
 
-cd "$CI_PRIMARY_REPOSITORY_PATH"
-test -d Trio.xcworkspace || { echo "Missing Trio.xcworkspace"; exit 1; }
-test -f Config.xcconfig || { echo "Missing Config.xcconfig"; exit 1; }
-test -f Trio.xcworkspace/xcshareddata/swiftpm/Package.resolved || { echo "Missing workspace Package.resolved"; exit 1; }
+# Optional, as the GitHub build's repository variable of the same name: the workflow's environment variable
+# DEV_BRANCH_WARNING_DISABLED = true silences the startup warning on builds from a branch other than main. For forks
+# that always build from their own branch; if you are testing dev, leave it out and keep the warning.
+if [ "${DEV_BRANCH_WARNING_DISABLED:-}" = "true" ]; then
+    echo 'SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) DEV_BRANCH_WARNING_DISABLED' >> ConfigOverride.xcconfig
+    echo "Xcode Cloud: development branch warning disabled for this build"
+fi
 
-# Preserve upstream config: this file is ignored by Git.
-printf 'DEVELOPER_TEAM = %s\nAPP_BUILD_NUMBER = %s\nBUNDLE_IDENTIFIER = %s\n' "$signing_team" "$CI_BUILD_NUMBER" "$expected_id" > ConfigOverride.xcconfig
-echo "Prepared ConfigOverride.xcconfig for $expected_id (build $CI_BUILD_NUMBER)"
+# Xcode Cloud may check out the commit without its branch. The app reads its branch from git (capture-build-details.sh),
+# so a detached checkout would show "detached": the dev warning on main, no match for update notes naming a branch, no
+# branch in logs and reports. Put the branch back.
+if [ -n "${CI_BRANCH:-}" ]; then
+    git checkout -B "${CI_BRANCH#refs/heads/}"
+    echo "Xcode Cloud: on branch $CI_BRANCH"
+fi
 
-# Apple normally clones public submodules automatically. Fail clearly if absent.
+# the modules Trio builds from (LoopKit, OmnipodKit, G7SensorKit, ...)
+git submodule update --init --recursive
 for project in LoopKit/LoopKit.xcodeproj G6SensorKit/G6SensorKit.xcodeproj G7SensorKit/G7SensorKit.xcodeproj; do
-  test -d "$project" || { echo "Missing required submodule project: $project"; exit 1; }
+    test -d "$project" || { echo "Missing required submodule project: $project"; exit 1; }
 done
 
-# Repair only the two missing project-level references observed in Dev 1.0.2.144.
-# Leave package declarations, dependency versions, and source code unchanged.
-python3 - <<'PY'
-from pathlib import Path
-import re
-
-path = Path("Trio.xcodeproj/project.pbxproj")
-text = path.read_text()
-block = re.search(r"(?m)^([ \t]*packageReferences = \(\n)([\s\S]*?)(^[ \t]*\);)", text)
-if not block:
-    raise SystemExit("Project packageReferences block not found; review upstream project")
-additions = []
-for name in ("ASN1", "BigInt"):
-    declaration = re.search(
-        r"(?m)^\s*([0-9A-Fa-f]{24}) /\* XCRemoteSwiftPackageReference \"" + re.escape(name) + r"\" \*/ = \{",
-        text,
-    )
-    product = re.search(r"(?m)^\s*productName = " + re.escape(name) + r";", text)
-    if not product:
-        continue
-    if not declaration:
-        raise SystemExit(f"Missing package declaration for {name}; review upstream project")
-    ref = declaration.group(1)
-    if not re.search(r"\b" + re.escape(ref) + r"\b", block.group(2)):
-        additions.append(f'\t\t\t\t{ref} /* XCRemoteSwiftPackageReference "{name}" */,\n')
-        print(f"Restoring existing project-level reference: {name}")
-if additions:
-    text = text[:block.end(2)] + "".join(additions) + text[block.end(2):]
-
-# App Store validation requires the embedded Watch app to share the iOS
-# marketing version. Keep all three embedded delivery targets in sync
-# with the upstream APP_VERSION and the Xcode Cloud build counter.
-suffixes = (".watchkitapp", ".watchkitapp.TrioWatchComplication", ".LiveActivity")
-counts = dict.fromkeys(suffixes, 0)
-settings_pattern = re.compile(r"(?m)^\t\t\tbuildSettings = \{\n[\s\S]*?^\t\t\t\};")
-
-def align_versions(match):
-    settings = match.group(0)
-    for suffix in suffixes:
-        bundle = 'PRODUCT_BUNDLE_IDENTIFIER = "$(BUNDLE_IDENTIFIER)' + suffix + '";'
-        if bundle not in settings:
-            continue
-        counts[suffix] += 1
-        for key, value in (("MARKETING_VERSION", '"$(APP_VERSION)"'),
-                           ("CURRENT_PROJECT_VERSION", '"$(APP_BUILD_NUMBER)"')):
-            settings, count = re.subn(
-                r"(?m)^(\s*" + key + r" = )[^;\n]+;",
-                lambda m: m.group(1) + value + ";",
-                settings,
-            )
-            if count != 1:
-                raise SystemExit(f"Unexpected {key} configuration for {suffix}; review upstream project")
-        return settings
-    return settings
-
-updated = settings_pattern.sub(align_versions, text)
-if any(count != 2 for count in counts.values()):
-    raise SystemExit(f"Unexpected embedded target configuration counts: {counts}")
-for suffix, count in counts.items():
-    print(f"Aligned marketing version and build number for {suffix} ({count} configurations)")
-path.write_text(updated)
-print("Project preparation complete; Apple-managed signing remains enabled.")
-PY
-
+# Customize Trio, as the GitHub build does: the patches saved in patches/ (after the submodules, since patches can
+# touch those too). A patch that doesn't apply stops the build, so it can't quietly be left out.
+if ls ./patches/* > /dev/null 2>&1; then
+    git apply ./patches/* --allow-empty -v --whitespace=fix
+fi
