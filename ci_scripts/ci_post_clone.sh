@@ -44,7 +44,15 @@ if [ -n "${CI_BRANCH:-}" ]; then
 fi
 
 # the modules Trio builds from (LoopKit, OmnipodKit, G7SensorKit, ...)
+# Refresh cached repository URLs before checking out the exact upstream gitlinks.
+git submodule sync --recursive
 git submodule update --init --recursive
+submodules="$(git submodule status --recursive)"
+[ -n "$submodules" ] || { echo "No submodule status available"; exit 1; }
+if printf '%s\n' "$submodules" | grep -Eq '^[-+U]'; then
+    echo "Uninitialized, mismatched or conflicted pinned submodule"
+    exit 1
+fi
 for project in LoopKit/LoopKit.xcodeproj G6SensorKit/G6SensorKit.xcodeproj G7SensorKit/G7SensorKit.xcodeproj; do
     test -d "$project" || { echo "Missing required submodule project: $project"; exit 1; }
 done
