@@ -1,15 +1,14 @@
 name: 4. Build Trio
 run-name: Build Trio (${{ github.ref_name }})
 on:
-  # No schedule: GitHub disables scheduled build workflows in forks. Start by hand.
-  # workflow_call and run_type "weekly" are kept for a future scheduled caller.
+  # Xcode Cloud is primary. Emergency GitHub fallback requires explicit confirmation.
   workflow_dispatch:
-  workflow_call:
     inputs:
-      run_type:
-        description: "manual (always build) or weekly (build only if there are updates or a monthly build is due)"
-        type: string
-        default: manual
+      confirm_github_fallback:
+        description: 'Explicitly authorize a GitHub/Fastlane fallback build instead of Xcode Cloud'
+        type: boolean
+        required: true
+        default: false
 
 env:
   GH_PAT: ${{ secrets.GH_PAT }}
@@ -20,6 +19,7 @@ env:
 jobs:
   # use a single runner for these sequential steps
   check_status:
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_github_fallback == true
     runs-on: ubuntu-26.04
     name: Check status to decide whether to build
     permissions:
